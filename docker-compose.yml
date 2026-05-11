@@ -1,0 +1,58 @@
+version: "3.9"
+
+# Full observability stack:
+#   ollama   → serves the LLM inference API
+#   prometheus → scrapes benchmark metrics exposed by the push-gateway pattern
+#   grafana   → visualises the dashboard from dashboards/grafana/
+
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: llm_bench_ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    # Pull the model on first start; subsequent starts skip the download
+    entrypoint: ["/bin/sh", "-c", "ollama serve & sleep 5 && ollama pull llama3.2:1b && wait"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:11434/api/tags"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s   # model pull can take a while on first run
+
+  prometheus:
+    image: prom/prometheus:v2.52.0
+    container_name: llm_bench_prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./config/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=7d"
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+  grafana:
+    image: grafana/grafana:10.4.2
+    container_name: llm_bench_grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: "llmbench"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: "/var/lib/grafana/dashboards/llm_bench.json"
+    volumes:
+      - ./dashboards/grafana:/var/lib/grafana/dashboards:ro
+      - ./config/grafana_provisioning:/etc/grafana/provisioning:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+
+volumes:
+  ollama_data:
+  prometheus_data:
+  grafana_data:

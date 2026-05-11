@@ -1,0 +1,56 @@
+# LLM Inference Benchmark Configuration
+# Mirrors the concept of a JMeter test plan or k6 options block:
+# change this file to switch models/thresholds without touching code.
+
+ollama:
+  base_url: "http://localhost:11434"
+  model: "llama3.2:1b"      # swap to tinyllama if llama3.2:1b is too slow
+  timeout_seconds: 120
+
+benchmark:
+  # Concurrency levels to sweep — produces a load curve like a k6 ramping test
+  concurrency_levels: [1, 5, 10, 20]
+  # Number of requests per concurrency level
+  requests_per_level: 20
+  # Warm-up requests before measurement starts (excluded from results)
+  warmup_requests: 3
+
+prompts:
+  # Varied prompt lengths stress-test tokenisation and prefill latency
+  - "Explain what a transformer model is in one sentence."
+  - "What is the difference between latency and throughput in distributed systems?"
+  - "Write a Python function that calculates the Fibonacci sequence up to n terms."
+  - "Summarise the key ideas behind attention mechanisms in neural networks."
+  - "What are the main causes of high p99 latency in web services?"
+
+# SLO thresholds — CI fails if any level breaches these.
+# Ollama processes requests serially (no batching), so latency scales with concurrency.
+# We set per-level thresholds to catch *regressions* (model updates that make things
+# worse) rather than penalising the architecture for what it is.
+# Think of this as k6's `thresholds` block with per-scenario SLOs.
+slo:
+  # Global fallback (used when no per-level override exists below)
+  p95_latency_ms: 15000
+  p99_latency_ms: 20000
+  min_throughput_tps: 2
+
+  # Per-concurrency overrides — keyed by concurrency level
+  per_level:
+    1:
+      p95_latency_ms: 15000   # single-user is the tightest SLO — this is the UX gate
+      p99_latency_ms: 20000
+    5:
+      p95_latency_ms: 70000   # ~5× single-user p95: serial queuing is expected
+      p99_latency_ms: 90000
+    10:
+      p95_latency_ms: 120000
+      p99_latency_ms: 150000
+    20:
+      p95_latency_ms: 180000
+      p99_latency_ms: 220000
+      min_throughput_tps: 1   # floor drops further under heavy serialisation
+
+reporting:
+  output_dir: "results"
+  html_report: true
+  json_report: true
